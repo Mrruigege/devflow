@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -20,8 +21,12 @@ func setupTestRouter(t *testing.T) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	cfg := config.Default()
+	tmpDir := t.TempDir()
 	cfg.Database.Driver = "sqlite"
 	cfg.Database.DSN = ":memory:"
+	cfg.Workspace.BaseDir = filepath.Join(tmpDir, "workspace")
+	cfg.CcConnect.ConfigPath = filepath.Join(tmpDir, "cc-connect", "config.toml")
+	cfg.CcConnect.ManagementURL = ""
 	cfg.Auth.DefaultAdminPassword = "admin123"
 	cfg.Feishu.Enabled = false
 

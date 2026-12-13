@@ -59,12 +59,13 @@ type MCPConfig struct {
 }
 
 type CcConnectConfig struct {
-	Binary          string `yaml:"binary"`
-	ConfigPath      string `yaml:"config_path"`
-	WebhookURL      string `yaml:"webhook_url"`
-	ManagementURL   string `yaml:"management_url"`
-	ManagementToken string `yaml:"management_token"`
-	HookSecret      string `yaml:"hook_secret"`
+	Binary           string `yaml:"binary"`
+	ConfigPath       string `yaml:"config_path"`
+	WorkspaceBaseDir string `yaml:"workspace_base_dir"`
+	WebhookURL       string `yaml:"webhook_url"`
+	ManagementURL    string `yaml:"management_url"`
+	ManagementToken  string `yaml:"management_token"`
+	HookSecret       string `yaml:"hook_secret"`
 }
 
 type FeishuConfig struct {
@@ -143,6 +144,7 @@ func Load(paths ...string) (*Config, error) {
 	applyEnvOverrides(cfg)
 	cfg.Workspace.BaseDir = expandHome(cfg.Workspace.BaseDir)
 	cfg.CcConnect.ConfigPath = expandHome(cfg.CcConnect.ConfigPath)
+	cfg.CcConnect.WorkspaceBaseDir = expandHome(cfg.CcConnect.WorkspaceBaseDir)
 	cfg.Server.BaseURL = strings.TrimRight(cfg.Server.BaseURL, "/")
 	cfg.Jenkins.URL = strings.TrimRight(cfg.Jenkins.URL, "/")
 	return cfg, nil
@@ -211,8 +213,26 @@ func applyEnvOverrides(cfg *Config) {
 	if v := os.Getenv("DEVFLOW_WORKSPACE_DIR"); v != "" {
 		cfg.Workspace.BaseDir = v
 	}
+	if v := os.Getenv("DEVFLOW_CC_CONNECT_BINARY"); v != "" {
+		cfg.CcConnect.Binary = v
+	}
+	if v := os.Getenv("DEVFLOW_CC_CONNECT_CONFIG_PATH"); v != "" {
+		cfg.CcConnect.ConfigPath = v
+	}
+	if v := os.Getenv("DEVFLOW_CC_CONNECT_WORKSPACE_DIR"); v != "" {
+		cfg.CcConnect.WorkspaceBaseDir = v
+	}
+	if v := os.Getenv("DEVFLOW_CC_CONNECT_WEBHOOK_URL"); v != "" {
+		cfg.CcConnect.WebhookURL = v
+	}
 	if v := os.Getenv("DEVFLOW_CC_CONNECT_MANAGEMENT_URL"); v != "" {
 		cfg.CcConnect.ManagementURL = v
+	}
+	if v := os.Getenv("DEVFLOW_CC_CONNECT_MANAGEMENT_TOKEN"); v != "" {
+		cfg.CcConnect.ManagementToken = v
+	}
+	if v := os.Getenv("DEVFLOW_CC_CONNECT_HOOK_SECRET"); v != "" {
+		cfg.CcConnect.HookSecret = v
 	}
 }
 

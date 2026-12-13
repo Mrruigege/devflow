@@ -166,11 +166,19 @@ func (s *BotService) SaveBot(id *uint64, in BotRoleInput) (map[string]any, error
 }
 
 func (s *BotService) DeleteBot(id uint64) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	var bot model.BotRole
+	hasBot := s.db.First(&bot, id).Error == nil
+	err := s.db.Transaction(func(tx *gorm.DB) error {
 		tx.Where("bot_role_id = ?", id).Delete(&model.BotRoleMcp{})
 		tx.Where("bot_role_id = ?", id).Delete(&model.BotRoleSkill{})
 		return tx.Delete(&model.BotRole{}, id).Error
 	})
+	if err == nil && hasBot && strings.EqualFold(bot.BotType, "WORKER") {
+		if _, wErr := s.ccSvc.WriteConfigFile(); wErr == nil {
+			s.ccSvc.ReloadOrRestart(false)
+		}
+	}
+	return err
 }
 
 func (s *BotService) SyncWorkspace(id uint64) (map[string]any, error) {
@@ -181,19 +189,40 @@ func (s *BotService) SyncWorkspace(id uint64) (map[string]any, error) {
 	return s.ccSvc.SyncRoleWorkspace(&bot)
 }
 
-func (s *BotService) SyncAllWorkspaces() (int, error) {
+func (s *BotService) SyncAllWorkspacesDetailed(forceRestart bool) (map[string]any, error) {
 	var bots []model.BotRole
 	if err := s.db.Preload("McpServers").Preload("Skills").Order("id ASC").Find(&bots).Error; err != nil {
-		return 0, err
+		return nil, err
 	}
 	cnt := 0
 	for i := range bots {
 		if strings.EqualFold(bots[i].BotType, "WORKER") {
-			if _, err := s.ccSvc.SyncRoleWorkspace(&bots[i]); err == nil {
+			if _, _, err := s.ccSvc.WriteRoleWorkspaceFiles(&bots[i]); err == nil {
 				cnt++
 			}
 		}
 	}
+	writeRes, err := s.ccSvc.WriteConfigFile()
+	if err != nil {
+		return nil, err
+	}
+	reloaded := s.ccSvc.ReloadOrRestart(forceRestart)
+	return map[string]any{
+		"syncedBots":        cnt,
+		"syncedCount":       cnt,
+		"writtenProjects":   writeRes["writtenProjects"],
+		"skippedRoles":      writeRes["skippedRoles"],
+		"configPath":        writeRes["configPath"],
+		"ccConnectReloaded": reloaded,
+	}, nil
+}
+
+func (s *BotService) SyncAllWorkspaces() (int, error) {
+	res, err := s.SyncAllWorkspacesDetailed(false)
+	if err != nil {
+		return 0, err
+	}
+	cnt, _ := res["syncedCount"].(int)
 	return cnt, nil
 }
 

@@ -98,17 +98,21 @@ func (h *SettingsHandler) updateSettings(c *gin.Context) {
 		"items":  list,
 	}
 	if c.Query("autoApply") == "true" {
-		cnt, _ := h.botSvc.SyncAllWorkspaces()
-		reloaded := h.ccSvc.ReloadOrRestart(false)
+		syncRes, syncErr := h.botSvc.SyncAllWorkspacesDetailed(false)
+		cnt, _ := syncRes["syncedCount"].(int)
+		reloaded, _ := syncRes["ccConnectReloaded"].(bool)
 		msg := "配置已保存并立即生效"
-		if reloaded {
-			msg = "配置已保存，已同步机器人工作区并热重载 cc-connect"
+		if syncErr != nil {
+			msg = "配置已保存，但写入 cc-connect 配置失败: " + syncErr.Error()
+		} else if reloaded {
+			msg = "配置已保存，已更新 config.toml 并热重载 cc-connect"
 		} else if cnt > 0 {
-			msg = "配置已保存并同步机器人工作区"
+			msg = "配置已保存并已更新 config.toml（cc-connect 未在线或需手动重启以生效）"
 		}
 		resp["applyResult"] = map[string]any{
 			"action":            "APPLIED",
 			"syncedBots":        cnt,
+			"writtenProjects":   syncRes["writtenProjects"],
 			"ccConnectReloaded": reloaded,
 			"message":           msg,
 		}
@@ -117,17 +121,12 @@ func (h *SettingsHandler) updateSettings(c *gin.Context) {
 }
 
 func (h *SettingsHandler) syncAllBots(c *gin.Context) {
-	cnt, err := h.botSvc.SyncAllWorkspaces()
+	res, err := h.botSvc.SyncAllWorkspacesDetailed(c.Query("restart") == "true")
 	if err != nil {
 		response.InternalError(c, err.Error())
 		return
 	}
-	reloaded := h.ccSvc.ReloadOrRestart(c.Query("restart") == "true")
-	response.OK(c, map[string]any{
-		"syncedBots":        cnt,
-		"syncedCount":       cnt,
-		"ccConnectReloaded": reloaded,
-	})
+	response.OK(c, res)
 }
 
 func (h *SettingsHandler) ccConnectPreview(c *gin.Context) {

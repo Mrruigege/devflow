@@ -85,9 +85,30 @@ export function RuntimeMonitorPage() {
   const syncAll = async () => {
     setSyncing(true);
     try {
-      const res = await apiRequest<{ syncedCount: number }>('/api/dashboard/bots/sync-all', { method: 'POST' });
-      notify(`已同步全部 ${res.syncedCount} 个执行角色机器人到工作区与 cc-connect`, 'success');
-      await load();
+      const res = await apiRequest<{
+        syncedCount: number;
+        writtenProjects?: number;
+        skippedRoles?: string[];
+        configPath?: string;
+        ccConnectReloaded?: boolean;
+      }>('/api/dashboard/bots/sync-all', { method: 'POST' });
+      const written = res.writtenProjects ?? 0;
+      const skipped = res.skippedRoles ?? [];
+      if (written === 0) {
+        notify(
+          `已同步 ${res.syncedCount} 个机器人工作区，但写入 cc-connect 的有效项目为 0（请先为执行角色配置飞书 App ID / App Secret）`,
+          'info',
+        );
+      } else if (res.ccConnectReloaded) {
+        const skipHint = skipped.length > 0 ? `；跳过未绑定飞书的角色：${skipped.join(', ')}` : '';
+        notify(`已写入 ${written} 个机器人到 config.toml 并热重载 cc-connect${skipHint}`, 'success');
+      } else {
+        notify(
+          `已写入 ${written} 个机器人到 ${res.configPath || 'config.toml'}，但未连上 cc-connect 管理端口，请重启 cc-connect 使其加载新配置`,
+          'info',
+        );
+      }
+      window.setTimeout(load, 1500);
     } catch (e) {
       notify(e instanceof Error ? e.message : '同步失败', 'error');
     } finally {

@@ -89,10 +89,10 @@ func (h *DashboardHandler) restartCcConnect(c *gin.Context) {
 }
 
 func (h *DashboardHandler) syncAllBots(c *gin.Context) {
-	cnt, err := h.botSvc.SyncAllWorkspaces()
+	res, err := h.botSvc.SyncAllWorkspacesDetailed(c.Query("restart") == "true")
 	if err != nil {
 		response.InternalError(c, err.Error())
 		return
 	}
-	response.OK(c, map[string]any{"syncedCount": cnt})
+	response.OK(c, res)
 }

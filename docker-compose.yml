@@ -57,13 +57,19 @@ services:
       DEVFLOW_ADMIN_USERNAME: ${DEVFLOW_ADMIN_USERNAME:-admin}
       DEVFLOW_ADMIN_PASSWORD: ${DEVFLOW_ADMIN_PASSWORD:-admin123}
       DEVFLOW_FEISHU_ENABLED: ${DEVFLOW_FEISHU_ENABLED:-false}
+      DEVFLOW_CC_CONNECT_CONFIG_PATH: ${DEVFLOW_CC_CONNECT_CONFIG_PATH:-/root/.cc-connect/config.toml}
+      DEVFLOW_CC_CONNECT_WORKSPACE_DIR: ${DEVFLOW_CC_CONNECT_WORKSPACE_DIR:-}
       DEVFLOW_CC_CONNECT_MANAGEMENT_URL: ${DEVFLOW_CC_CONNECT_MANAGEMENT_URL:-http://host.docker.internal:9820}
+      DEVFLOW_CC_CONNECT_MANAGEMENT_TOKEN: ${DEVFLOW_CC_CONNECT_MANAGEMENT_TOKEN:-}
+      DEVFLOW_CC_CONNECT_WEBHOOK_URL: ${DEVFLOW_CC_CONNECT_WEBHOOK_URL:-http://host.docker.internal:9111/hook}
+      DEVFLOW_CC_CONNECT_HOOK_SECRET: ${DEVFLOW_CC_CONNECT_HOOK_SECRET:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
       - "${DEVFLOW_API_PORT:-8080}:8080"
     volumes:
-      - workspace_data:/app/workspace
+      - ${DEVFLOW_HOST_WORKSPACE_DIR:-workspace_data}:/app/workspace
+      - ${DEVFLOW_HOST_CC_CONNECT_DIR:-~/.cc-connect}:/root/.cc-connect
 
   frontend:
     build:

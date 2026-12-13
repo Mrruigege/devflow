@@ -38,6 +38,7 @@ mcp:
 cc_connect:
   binary: "cc-connect"
   config_path: "~/.cc-connect/config.toml"
+  workspace_base_dir: ""
   webhook_url: "http://127.0.0.1:9111/hook"
   management_url: "http://127.0.0.1:9820"
   management_token: ""

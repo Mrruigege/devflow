@@ -226,8 +226,13 @@ export function BotsPage() {
 
   const handleSync = async (b: BotRoleItem) => {
     try {
-      const res = await apiRequest<{ workDir: string; syncedSkills: number; ccConnectReloaded?: boolean }>(`/api/bots/${b.id}/sync`, { method: 'POST' });
-      notify(`已同步「${b.name}」工作区（${res.syncedSkills} Skills）${res.ccConnectReloaded ? '并热生效' : ''}`, 'success');
+      const res = await apiRequest<{ workDir: string; syncedSkills: number; ccConnectReloaded?: boolean; configPath?: string }>(`/api/bots/${b.id}/sync`, { method: 'POST' });
+      notify(
+        res.ccConnectReloaded
+          ? `已同步「${b.name}」工作区（${res.syncedSkills} Skills）并更新 config.toml 热生效`
+          : `已同步「${b.name}」工作区并写入 ${res.configPath || 'config.toml'}（请确认 cc-connect 已重启加载）`,
+        res.ccConnectReloaded ? 'success' : 'info',
+      );
       window.setTimeout(load, 2000);
     } catch (err) {
       notify(err instanceof Error ? err.message : '同步失败', 'error');

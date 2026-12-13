@@ -38,6 +38,8 @@ mcp:
 cc_connect:
   binary: "cc-connect"
   config_path: "~/.cc-connect/config.toml"
+  # Docker 部署时若 cc-connect 运行在宿主机，填写宿主机对应的 workspace 绝对路径（与 DEVFLOW_WORKSPACE_DIR 挂载映射）
+  workspace_base_dir: ""
   webhook_url: "http://127.0.0.1:9111/hook"
   management_url: "http://127.0.0.1:9820"
   management_token: ""
