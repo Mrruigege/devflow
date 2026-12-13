@@ -1,0 +1,83 @@
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: devflow-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-devflow123}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-dev_flow}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./deploy/sql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: devflow-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: deploy/backend.Dockerfile
+    container_name: devflow-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DEVFLOW_SERVER_PORT: 8080
+      DEVFLOW_SERVER_BASE_URL: ${DEVFLOW_SERVER_BASE_URL:-http://127.0.0.1:8080}
+      DEVFLOW_CORS_ORIGINS: ${DEVFLOW_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173}
+      DEVFLOW_DB_DRIVER: mysql
+      DEVFLOW_DB_DSN: "root:${MYSQL_ROOT_PASSWORD:-devflow123}@tcp(mysql:3306)/${MYSQL_DATABASE:-dev_flow}?charset=utf8mb4&parseTime=True&loc=Asia%2FShanghai"
+      DEVFLOW_REDIS_ADDR: redis:6379
+      DEVFLOW_WORKSPACE_DIR: /app/workspace
+      DEVFLOW_JWT_SECRET: ${DEVFLOW_JWT_SECRET:-change-me-to-a-long-random-jwt-secret-in-production}
+      DEVFLOW_CRYPTO_KEY: ${DEVFLOW_CRYPTO_KEY:-devflow-aes-256-secret-key-2026!}
+      DEVFLOW_MCP_TOKEN: ${DEVFLOW_MCP_TOKEN:-devflow-mcp-token-please-change}
+      DEVFLOW_ADMIN_USERNAME: ${DEVFLOW_ADMIN_USERNAME:-admin}
+      DEVFLOW_ADMIN_PASSWORD: ${DEVFLOW_ADMIN_PASSWORD:-admin123}
+      DEVFLOW_FEISHU_ENABLED: ${DEVFLOW_FEISHU_ENABLED:-false}
+      DEVFLOW_CC_CONNECT_MANAGEMENT_URL: ${DEVFLOW_CC_CONNECT_MANAGEMENT_URL:-http://host.docker.internal:9820}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${DEVFLOW_API_PORT:-8080}:8080"
+    volumes:
+      - workspace_data:/app/workspace
+
+  frontend:
+    build:
+      context: .
+      dockerfile: deploy/frontend.Dockerfile
+    container_name: devflow-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${DEVFLOW_WEB_PORT:-3000}:80"
+
+volumes:
+  mysql_data:
+  redis_data:
+  workspace_data:
