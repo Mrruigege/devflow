@@ -47,11 +47,11 @@ func setupCcConnectTest(t *testing.T, mgmtURL string) (*gorm.DB, *config.Config,
 }
 
 func TestCcConnectSyncWritesConfigTomlAndReloadsOnce(t *testing.T) {
-	var reloadCalls atomic.Int32
+	var restartCalls atomic.Int32
 	var gotAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/reload" && r.Method == http.MethodPost {
-			reloadCalls.Add(1)
+		if r.URL.Path == "/api/v1/restart" && r.Method == http.MethodPost {
+			restartCalls.Add(1)
 			gotAuth = r.Header.Get("Authorization")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"ok":true}`))
@@ -111,7 +111,7 @@ func TestCcConnectSyncWritesConfigTomlAndReloadsOnce(t *testing.T) {
 		t.Fatalf("save pmo bot: %v", err)
 	}
 
-	reloadCalls.Store(0)
+	restartCalls.Store(0)
 	res, err := botSvc.SyncAllWorkspacesDetailed(false)
 	if err != nil {
 		t.Fatalf("SyncAllWorkspacesDetailed failed: %v", err)
@@ -125,8 +125,11 @@ func TestCcConnectSyncWritesConfigTomlAndReloadsOnce(t *testing.T) {
 	if res["ccConnectReloaded"] != true {
 		t.Fatalf("expected ccConnectReloaded=true, got %v", res["ccConnectReloaded"])
 	}
-	if reloadCalls.Load() != 1 {
-		t.Fatalf("expected exactly 1 reload call during SyncAll, got %d", reloadCalls.Load())
+	if res["reloadDetail"] != "restarted" {
+		t.Fatalf("expected reloadDetail=restarted, got %v", res["reloadDetail"])
+	}
+	if restartCalls.Load() != 1 {
+		t.Fatalf("expected exactly 1 /api/v1/restart call during SyncAll, got %d", restartCalls.Load())
 	}
 	if gotAuth != "Bearer test-mgmt-token" {
 		t.Fatalf("expected Bearer test-mgmt-token, got %q", gotAuth)

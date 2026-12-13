@@ -31,6 +31,9 @@ interface RuntimeData {
     version?: string;
     uptimeSeconds?: number;
     projectsCount?: number;
+    configPath?: string;
+    managementUrl?: string;
+    error?: string;
     loadedProjects: Array<{ name: string; agentType: string; sessionsCount: number }>;
   };
   mcpGateway: {
@@ -91,24 +94,25 @@ export function RuntimeMonitorPage() {
         skippedRoles?: string[];
         configPath?: string;
         ccConnectReloaded?: boolean;
+        reloadDetail?: string;
       }>('/api/dashboard/bots/sync-all', { method: 'POST' });
       const written = res.writtenProjects ?? 0;
       const skipped = res.skippedRoles ?? [];
       if (written === 0) {
-        notify(
-          `已同步 ${res.syncedCount} 个机器人工作区，但写入 cc-connect 的有效项目为 0（请先为执行角色配置飞书 App ID / App Secret）`,
-          'info',
-        );
+        const reason = skipped.length > 0 ? `（${skipped.join('；')}）` : '（请先为执行角色配置飞书 App ID / App Secret）';
+        notify(`已同步 ${res.syncedCount} 个机器人工作区，但写入 cc-connect 的有效项目为 0${reason}`, 'info');
       } else if (res.ccConnectReloaded) {
-        const skipHint = skipped.length > 0 ? `；跳过未绑定飞书的角色：${skipped.join(', ')}` : '';
-        notify(`已写入 ${written} 个机器人到 config.toml 并热重载 cc-connect${skipHint}`, 'success');
+        const skipHint = skipped.length > 0 ? `；跳过：${skipped.join('；')}` : '';
+        notify(`已写入 ${written} 个机器人到 config.toml 并触发 cc-connect 重启加载${skipHint}`, 'success');
       } else {
+        const detail = res.reloadDetail ? `（${res.reloadDetail}）` : '';
         notify(
-          `已写入 ${written} 个机器人到 ${res.configPath || 'config.toml'}，但未连上 cc-connect 管理端口，请重启 cc-connect 使其加载新配置`,
+          `已写入 ${written} 个机器人到 ${res.configPath || 'config.toml'}，但未能通知 cc-connect 重启${detail}，请手动重启 cc-connect`,
           'info',
         );
       }
-      window.setTimeout(load, 1500);
+      window.setTimeout(load, 3000);
+      window.setTimeout(load, 6000);
     } catch (e) {
       notify(e instanceof Error ? e.message : '同步失败', 'error');
     } finally {
@@ -270,8 +274,9 @@ export function RuntimeMonitorPage() {
                 </div>
               ) : !data?.ccConnect?.online ? (
                 <div className="alert-error">
-                  当前未检测到本地 cc-connect 服务（127.0.0.1:9820），请在终端运行 <code>cc-connect</code> 或{' '}
-                  <code>cc-connect daemon start</code>。
+                  当前未检测到 cc-connect 服务（<code>{data?.ccConnect?.managementUrl || '127.0.0.1:9820'}</code>），请在终端运行{' '}
+                  <code>cc-connect</code> 或 <code>cc-connect daemon start</code>。
+                  {data?.ccConnect?.error ? <div style={{ marginTop: 6, fontSize: '0.78rem', opacity: 0.85 }}>错误详情：{data.ccConnect.error}</div> : null}
                 </div>
               ) : (data.ccConnect?.loadedProjects ?? []).length === 0 ? (
                 <p className="page-subtitle">尚未加载任何角色机器人，请前往「机器人中心」新建或同步。</p>

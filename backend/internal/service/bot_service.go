@@ -175,7 +175,7 @@ func (s *BotService) DeleteBot(id uint64) error {
 	})
 	if err == nil && hasBot && strings.EqualFold(bot.BotType, "WORKER") {
 		if _, wErr := s.ccSvc.WriteConfigFile(); wErr == nil {
-			s.ccSvc.ReloadOrRestart(false)
+			s.ccSvc.ReloadOrRestart(true)
 		}
 	}
 	return err
@@ -206,7 +206,10 @@ func (s *BotService) SyncAllWorkspacesDetailed(forceRestart bool) (map[string]an
 	if err != nil {
 		return nil, err
 	}
-	reloaded := s.ccSvc.ReloadOrRestart(forceRestart)
+	// cc-connect /api/v1/reload only updates settings of already-loaded projects and ignores
+	// newly added/removed [[projects]], so bot sync must trigger /api/v1/restart.
+	reloaded, reloadDetail := s.ccSvc.ReloadOrRestartWithDetail(true)
+	_ = forceRestart
 	return map[string]any{
 		"syncedBots":        cnt,
 		"syncedCount":       cnt,
@@ -214,6 +217,7 @@ func (s *BotService) SyncAllWorkspacesDetailed(forceRestart bool) (map[string]an
 		"skippedRoles":      writeRes["skippedRoles"],
 		"configPath":        writeRes["configPath"],
 		"ccConnectReloaded": reloaded,
+		"reloadDetail":      reloadDetail,
 	}, nil
 }
 

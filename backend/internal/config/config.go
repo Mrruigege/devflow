@@ -221,6 +221,8 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if v := os.Getenv("DEVFLOW_CC_CONNECT_WORKSPACE_DIR"); v != "" {
 		cfg.CcConnect.WorkspaceBaseDir = v
+	} else if v := os.Getenv("DEVFLOW_HOST_WORKSPACE_DIR"); v != "" && (strings.HasPrefix(v, "/") || strings.HasPrefix(v, "~/")) {
+		cfg.CcConnect.WorkspaceBaseDir = v
 	}
 	if v := os.Getenv("DEVFLOW_CC_CONNECT_WEBHOOK_URL"); v != "" {
 		cfg.CcConnect.WebhookURL = v

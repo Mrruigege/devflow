@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -106,6 +108,8 @@ func (s *CcConnectService) FetchLiveStatus() map[string]any {
 				res["projectsCount"] = int(toFloat(v))
 			}
 		}
+	} else {
+		res["error"] = fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
 	if pResp, pErr := statusClient.Do(projReq); pErr == nil {
@@ -140,7 +144,15 @@ func (s *CcConnectService) FetchLiveStatus() map[string]any {
 }
 
 func (s *CcConnectService) ReloadOrRestart(force bool) bool {
+	ok, _ := s.ReloadOrRestartWithDetail(force)
+	return ok
+}
+
+// ReloadOrRestartWithDetail triggers cc-connect restart (required for adding/removing [[projects]] or changing credentials)
+// or hot reload, returning whether it succeeded and a diagnostic detail string.
+func (s *CcConnectService) ReloadOrRestartWithDetail(force bool) (bool, string) {
 	mgmt := strings.TrimRight(s.cfg.CcConnect.ManagementURL, "/")
+	var lastErr string
 	if mgmt != "" {
 		endpoints := []string{mgmt + "/api/v1/reload", mgmt + "/api/v1/restart"}
 		if force {
@@ -148,23 +160,37 @@ func (s *CcConnectService) ReloadOrRestart(force bool) bool {
 		}
 		tok := s.effectiveManagementToken()
 		for _, endpoint := range endpoints {
-			req, _ := http.NewRequest(http.MethodPost, endpoint, nil)
+			req, _ := http.NewRequest(http.MethodPost, endpoint, strings.NewReader("{}"))
 			req.Header.Set("Content-Type", "application/json")
 			if tok != "" {
 				req.Header.Set("Authorization", "Bearer "+tok)
 			}
-			if resp, err := s.http.Do(req); err == nil {
-				resp.Body.Close()
-				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-					return true
-				}
+			resp, err := s.http.Do(req)
+			if err != nil {
+				lastErr = fmt.Sprintf("%s: %v", endpoint, err)
+				continue
 			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				action := "reloaded"
+				if strings.HasSuffix(endpoint, "/restart") {
+					action = "restarted"
+				}
+				log.Printf("[cc-connect] %s via %s", action, endpoint)
+				return true, action
+			}
+			lastErr = fmt.Sprintf("%s HTTP %d: %s", endpoint, resp.StatusCode, strings.TrimSpace(string(body)))
 		}
 	}
 	if exec.Command("pkill", "-HUP", "cc-connect").Run() == nil {
-		return true
+		log.Printf("[cc-connect] sent SIGHUP via pkill")
+		return true, "sighup"
 	}
-	return false
+	if lastErr != "" {
+		log.Printf("[cc-connect] reload/restart failed: %s", lastErr)
+	}
+	return false, lastErr
 }
 
 func (s *CcConnectService) DispatchPrompt(roleKey, chatID, prompt string) error {
@@ -215,6 +241,11 @@ func (s *CcConnectService) ReadConfigPreview() (string, string) {
 // resolveRoleWorkDir returns (localDir written by DevFlow backend, ccConnectDir written into config.toml).
 func (s *CcConnectService) resolveRoleWorkDir(role *model.BotRole) (string, string) {
 	explicit := strings.TrimSpace(role.WorkDir)
+	// Ignore stale macOS/Windows paths migrated via DB onto a Linux server.
+	if explicit != "" && isStaleCrossOSPath(explicit) {
+		log.Printf("[cc-connect] ignoring stale cross-OS work_dir %q for role=%s; using workspace base_dir", explicit, role.RoleKey)
+		explicit = ""
+	}
 	localDir := explicit
 	if localDir == "" {
 		localDir = filepath.Join(s.cfg.Workspace.BaseDir, "roles", role.RoleKey)
@@ -232,6 +263,16 @@ func (s *CcConnectService) resolveRoleWorkDir(role *model.BotRole) (string, stri
 		return localDir, filepath.Join(hostBase, rel)
 	}
 	return localDir, localDir
+}
+
+func isStaleCrossOSPath(p string) bool {
+	if runtime.GOOS == "linux" && strings.HasPrefix(p, "/Users/") {
+		return true
+	}
+	if runtime.GOOS != "windows" && len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+		return true
+	}
+	return false
 }
 
 // BuildConfigTOML renders the full cc-connect config.toml from global settings and WORKER bots in DB.
@@ -401,18 +442,29 @@ func (s *CcConnectService) BuildConfigTOML(maskSecrets bool) (string, int, []str
 		}
 		appID := strings.TrimSpace(bot.AppID)
 		appSecret := ""
+		decryptFailed := false
 		if strings.TrimSpace(bot.AppSecretEnc) != "" && s.crypto != nil {
 			if dec, err := s.crypto.Decrypt(bot.AppSecretEnc); err == nil {
 				appSecret = strings.TrimSpace(dec)
+			} else {
+				decryptFailed = true
+				log.Printf("[cc-connect] decrypt app_secret failed for role=%s: %v", bot.RoleKey, err)
 			}
 		}
 		if appID == "" || appSecret == "" {
-			skippedRoles = append(skippedRoles, bot.RoleKey)
-			sb.WriteString(fmt.Sprintf("\n# [Skipped] %s (%s): 尚未配置飞书 App ID / App Secret\n", bot.RoleKey, bot.Name))
+			reason := "尚未配置飞书 App ID / App Secret"
+			if decryptFailed {
+				reason = "App Secret 解密失败（请检查 DEVFLOW_CRYPTO_KEY 或重新保存飞书密钥）"
+			}
+			skippedRoles = append(skippedRoles, bot.RoleKey+": "+reason)
+			sb.WriteString(fmt.Sprintf("\n# [Skipped] %s (%s): %s\n", bot.RoleKey, bot.Name, reason))
 			continue
 		}
 
-		_, ccWorkDir := s.resolveRoleWorkDir(bot)
+		localWorkDir, ccWorkDir := s.resolveRoleWorkDir(bot)
+		if !maskSecrets && strings.TrimSpace(s.cfg.CcConnect.WorkspaceBaseDir) == "" {
+			_ = os.MkdirAll(localWorkDir, 0o755)
+		}
 		agentType := strings.ToLower(strings.TrimSpace(bot.AgentType))
 		if agentType != "codex" {
 			agentType = "claudecode"
@@ -524,6 +576,7 @@ func (s *CcConnectService) WriteConfigFile() (map[string]any, error) {
 			return nil, fmt.Errorf("写入 cc-connect 配置文件失败 (%s): %w", cfgPath, err)
 		}
 	}
+	log.Printf("[cc-connect] wrote config.toml to %s (writtenProjects=%d, skipped=%d)", cfgPath, writtenProjects, len(skippedRoles))
 	return map[string]any{
 		"configPath":      cfgPath,
 		"writtenProjects": writtenProjects,
@@ -634,7 +687,8 @@ func (s *CcConnectService) WriteRoleWorkspaceFiles(role *model.BotRole) (string,
 	return workDir, syncedSkillsCount, nil
 }
 
-// SyncRoleWorkspace generates CLAUDE.md, AGENTS.md, .mcp.json, .codex/config.toml, updates config.toml, and reloads cc-connect.
+// SyncRoleWorkspace generates CLAUDE.md, AGENTS.md, .mcp.json, .codex/config.toml, updates config.toml, and restarts cc-connect
+// (cc-connect /api/v1/reload does not load newly added/removed [[projects]], so /api/v1/restart is required).
 func (s *CcConnectService) SyncRoleWorkspace(role *model.BotRole) (map[string]any, error) {
 	workDir, syncedSkillsCount, err := s.WriteRoleWorkspaceFiles(role)
 	if err != nil {
@@ -642,8 +696,9 @@ func (s *CcConnectService) SyncRoleWorkspace(role *model.BotRole) (map[string]an
 	}
 	writeRes, writeErr := s.WriteConfigFile()
 	reloaded := false
+	reloadDetail := ""
 	if writeErr == nil {
-		reloaded = s.ReloadOrRestart(false)
+		reloaded, reloadDetail = s.ReloadOrRestartWithDetail(true)
 	}
 	out := map[string]any{
 		"roleKey":           role.RoleKey,
@@ -653,6 +708,7 @@ func (s *CcConnectService) SyncRoleWorkspace(role *model.BotRole) (map[string]an
 		"syncedSkills":      syncedSkillsCount,
 		"configPath":        s.cfg.CcConnect.ConfigPath,
 		"ccConnectReloaded": reloaded,
+		"reloadDetail":      reloadDetail,
 	}
 	if writeRes != nil {
 		out["writtenProjects"] = writeRes["writtenProjects"]
